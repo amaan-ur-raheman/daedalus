@@ -59,7 +59,9 @@ func (s *Server) routes() {
 	// API v1
 	s.router.Route("/v1", func(r chi.Router) {
 		r.Get("/status", s.handleStatus)
+		// Task endpoints
 		r.Post("/tasks", s.handleSubmitTask)
+		r.Get("/tasks", s.handleListTasks)
 		r.Get("/tasks/{taskID}", s.handleGetTask)
 		r.Post("/tasks/{taskID}/cancel", s.handleCancelTask)
 
@@ -123,6 +125,15 @@ func (s *Server) handleSubmitTask(w http.ResponseWriter, r *http.Request) {
 		"status":  task.Status,
 		"goal":    task.Goal,
 	})
+}
+
+func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
+	tasks, err := s.store.ListTasks(50)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list tasks"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"tasks": tasks})
 }
 
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {

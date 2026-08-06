@@ -54,6 +54,23 @@ func (c *Client) SubmitTask(goal string) (*Task, error) {
 	return &task, nil
 }
 
+// ListTasks returns recent tasks.
+func (c *Client) ListTasks() ([]Task, error) {
+	resp, err := c.httpClient.Get(c.baseURL + "/v1/tasks")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	var body struct {
+		Tasks []Task `json:"tasks"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return nil, err
+	}
+	return body.Tasks, nil
+}
+
 // GetTask fetches a task by ID.
 func (c *Client) GetTask(id string) (*Task, error) {
 	resp, err := c.httpClient.Get(c.baseURL + "/v1/tasks/" + id)
