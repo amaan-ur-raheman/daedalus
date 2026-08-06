@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	anvilllm "github.com/amaan-ur-raheman/anvil/llm"
 
@@ -21,6 +22,8 @@ type Executor struct {
 	model    string
 	publish  EventPublisher
 	logger   *slog.Logger
+	cancel   map[string]context.CancelFunc
+	mu       sync.RWMutex
 }
 
 // NewExecutor creates an Executor.
@@ -37,11 +40,21 @@ func NewExecutor(
 		model:   model,
 		publish: publish,
 		logger:  logger,
+		cancel:  make(map[string]context.CancelFunc),
 	}
 }
 
 // Run executes a task: decomposes goal into plan, runs each step.
 func (e *Executor) Run(ctx context.Context, taskID string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	e.mu.Lock()
+	e.cancel[taskID] = cancel
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.cancel, taskID)
+		e.mu.Unlock()
+	}()
 	task, err := e.store.GetTask(taskID)
 	if err != nil {
 		return fmt.Errorf("get task: %w", err)
@@ -166,4 +179,16 @@ func (e *Executor) Run(ctx context.Context, taskID string) error {
 
 	e.logger.Info("task completed", "task_id", taskID, "steps", len(plan.Steps))
 	return nil
+}
+
+// Cancel cancels a running task.
+func (e *Executor) Cancel(taskID string) bool {
+	e.mu.RLock()
+	cancel, ok := e.cancel[taskID]
+	e.mu.RUnlock()
+	if ok {
+		cancel()
+		return true
+	}
+	return false
 }

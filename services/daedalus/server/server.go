@@ -137,11 +137,26 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskID")
-	// TODO: cancel running task
-	writeJSON(w, http.StatusOK, map[string]string{
-		"task_id": taskID,
-		"status":  "cancel_pending",
-	})
+	
+	// Check task exists
+	task, err := s.store.GetTask(taskID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "task not found"})
+		return
+	}
+	
+	if task.Status != "running" && task.Status != "planning" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "task is not running"})
+		return
+	}
+	
+	if s.executor.Cancel(taskID) {
+		s.store.UpdateTaskStatus(taskID, "cancelled")
+		s.store.UpdateAgentState(task.AgentName.String, "idle")
+		writeJSON(w, http.StatusOK, map[string]string{"task_id": taskID, "status": "cancelled"})
+	} else {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active execution found"})
+	}
 }
 
 // --- Agents ---
