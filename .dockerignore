@@ -1,0 +1,13 @@
+**/.git
+**/.github
+**/node_modules
+**/dist
+**/.DS_Store
+**/tmp
+**/*.md
+anvil/
+apps/
+docs/
+examples/
+scripts/
+tools/

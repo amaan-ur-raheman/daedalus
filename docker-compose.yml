@@ -1,0 +1,24 @@
+services:
+  daedalus:
+    build: .
+    ports:
+      - "8377:8377"
+    environment:
+      - LITELLM_API_KEY=${LITELLM_API_KEY:-}
+    volumes:
+      - daedalus-data:/data
+    depends_on:
+      - litellm
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    ports:
+      - "4000:4000"
+    environment:
+      - LITELLM_API_KEY=${LITELLM_API_KEY:-}
+    volumes:
+      - ./litellm_config.yaml:/app/config.yaml
+    command: ["--config", "/app/config.yaml"]
+
+volumes:
+  daedalus-data:
