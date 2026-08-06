@@ -21,16 +21,18 @@ type Server struct {
 	cfg      *config.Config
 	store    *store.Store
 	executor *agent.Executor
+	eventBus *EventBus
 	router   *chi.Mux
 	logger   *slog.Logger
 }
 
 // New creates a new Daedalus server.
-func New(cfg *config.Config, st *store.Store, executor *agent.Executor, logger *slog.Logger) *Server {
+func New(cfg *config.Config, st *store.Store, executor *agent.Executor, eventBus *EventBus, logger *slog.Logger) *Server {
 	s := &Server{
 		cfg:      cfg,
 		store:    st,
 		executor: executor,
+		eventBus: eventBus,
 		router:   chi.NewRouter(),
 		logger:   logger,
 	}
@@ -178,31 +180,6 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, a)
-}
-
-// --- SSE Streaming ---
-
-func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
-	taskID := chi.URLParam(r, "taskID")
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
-		return
-	}
-
-	// TODO: subscribe to task event channel
-	// For now, send a hello event
-	fmt.Fprintf(w, "data: {\"type\":\"connected\",\"task_id\":\"%s\"}\n\n", taskID)
-	flusher.Flush()
-
-	// Block until client disconnects
-	<-r.Context().Done()
 }
 
 // --- Helpers ---

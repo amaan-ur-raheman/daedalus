@@ -11,12 +11,16 @@ import (
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/store"
 )
 
+// EventPublisher is called by the executor to publish events.
+type EventPublisher func(taskID, eventType string, payload interface{})
+
 // Executor runs a plan by dispatching steps to agents.
 type Executor struct {
-	store  *store.Store
-	llm    anvilllm.Provider
-	model  string
-	logger *slog.Logger
+	store    *store.Store
+	llm      anvilllm.Provider
+	model    string
+	publish  EventPublisher
+	logger   *slog.Logger
 }
 
 // NewExecutor creates an Executor.
@@ -24,13 +28,15 @@ func NewExecutor(
 	st *store.Store,
 	llm anvilllm.Provider,
 	model string,
+	publish EventPublisher,
 	logger *slog.Logger,
 ) *Executor {
 	return &Executor{
-		store:  st,
-		llm:    llm,
-		model:  model,
-		logger: logger,
+		store:   st,
+		llm:     llm,
+		model:   model,
+		publish: publish,
+		logger:  logger,
 	}
 }
 
@@ -43,14 +49,14 @@ func (e *Executor) Run(ctx context.Context, taskID string) error {
 
 	// Mark as planning
 	e.store.UpdateTaskStatus(taskID, "planning")
-	e.store.AddEvent(taskID, "status", map[string]string{"status": "planning"})
+	e.publish(taskID, "status", map[string]string{"status": "planning"})
 
 	// Create planner and decompose
 	planner := NewPlanner(e.llm, e.model, e.logger)
 	plan, err := planner.Plan(ctx, task.Goal)
 	if err != nil {
 		e.store.UpdateTaskError(taskID, fmt.Sprintf("planning failed: %v", err))
-		e.store.AddEvent(taskID, "error", map[string]string{"error": err.Error()})
+		e.publish(taskID, "error", map[string]string{"error": err.Error()})
 		return fmt.Errorf("plan failed: %w", err)
 	}
 
@@ -62,11 +68,11 @@ func (e *Executor) Run(ctx context.Context, taskID string) error {
 
 	// Store plan
 	planJSON, _ := json.Marshal(plan)
-	e.store.AddEvent(taskID, "plan", json.RawMessage(planJSON))
+	e.publish(taskID, "plan", json.RawMessage(planJSON))
 
 	// Mark as running
 	e.store.UpdateTaskStatus(taskID, "running")
-	e.store.AddEvent(taskID, "status", map[string]string{"status": "running"})
+	e.publish(taskID, "status", map[string]string{"status": "running"})
 
 	// Execute steps sequentially (parallel in v0.2)
 	completed := make(map[string]bool)
@@ -98,7 +104,7 @@ func (e *Executor) Run(ctx context.Context, taskID string) error {
 		}
 
 		e.store.UpdateAgentState(next.Agent, "processing")
-		e.store.AddEvent(taskID, "step_start", map[string]string{
+		e.publish(taskID, "step_start", map[string]string{
 			"step":        next.ID,
 			"agent":       next.Agent,
 			"description": next.Description,
@@ -146,7 +152,7 @@ func (e *Executor) Run(ctx context.Context, taskID string) error {
 		stepOutputs[next.ID] = output
 		completed[next.ID] = true
 
-		e.store.AddEvent(taskID, "step_done", map[string]string{
+		e.publish(taskID, "step_done", map[string]string{
 			"step":  next.ID,
 			"agent": next.Agent,
 			"output": output,
@@ -156,7 +162,7 @@ func (e *Executor) Run(ctx context.Context, taskID string) error {
 
 	// Mark done
 	e.store.UpdateTaskStatus(taskID, "done")
-	e.store.AddEvent(taskID, "status", map[string]string{"status": "done"})
+	e.publish(taskID, "status", map[string]string{"status": "done"})
 
 	e.logger.Info("task completed", "task_id", taskID, "steps", len(plan.Steps))
 	return nil

@@ -27,9 +27,14 @@ func newTestServer(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	eventBus := NewEventBus(logger)
+	publishFn := func(taskID, eventType string, payload interface{}) {
+		st.AddEvent(taskID, eventType, payload)
+		eventBus.Publish(taskID, eventType, payload)
+	}
 	noopLLM := &tools.NoopProvider{}
-	executor := agent.NewExecutor(st, noopLLM, "test", logger)
-	return New(cfg, st, executor, logger)
+	executor := agent.NewExecutor(st, noopLLM, "test", publishFn, logger)
+	return New(cfg, st, executor, eventBus, logger)
 }
 
 func TestHealth(t *testing.T) {

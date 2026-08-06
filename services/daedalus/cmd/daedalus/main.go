@@ -70,13 +70,22 @@ func serveCmd() *cobra.Command {
 			}
 			defer st.Close()
 
+			// EventBus
+			eventBus := server.NewEventBus(logger)
+
 			// Executor
+		publishFn := func(taskID, eventType string, payload interface{}) {
+				// Store in DB
+				st.AddEvent(taskID, eventType, payload)
+				// Broadcast to SSE subscribers
+				eventBus.Publish(taskID, eventType, payload)
+			}
 			noopLLM := &tools.NoopProvider{}
 			model := cfg.LLM.Models["planner"]
-			executor := agent.NewExecutor(st, noopLLM, model, logger)
+			executor := agent.NewExecutor(st, noopLLM, model, publishFn, logger)
 
 			// Server
-			srv := server.New(cfg, st, executor, logger)
+			srv := server.New(cfg, st, executor, eventBus, logger)
 
 			httpServer := &http.Server{
 				Addr:         fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
