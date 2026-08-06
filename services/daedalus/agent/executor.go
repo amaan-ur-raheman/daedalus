@@ -1,0 +1,163 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+
+	anvilllm "github.com/amaan-ur-raheman/anvil/llm"
+
+	"github.com/amaan-ur-raheman/daedalus/services/daedalus/store"
+)
+
+// Executor runs a plan by dispatching steps to agents.
+type Executor struct {
+	store  *store.Store
+	llm    anvilllm.Provider
+	model  string
+	logger *slog.Logger
+}
+
+// NewExecutor creates an Executor.
+func NewExecutor(
+	st *store.Store,
+	llm anvilllm.Provider,
+	model string,
+	logger *slog.Logger,
+) *Executor {
+	return &Executor{
+		store:  st,
+		llm:    llm,
+		model:  model,
+		logger: logger,
+	}
+}
+
+// Run executes a task: decomposes goal into plan, runs each step.
+func (e *Executor) Run(ctx context.Context, taskID string) error {
+	task, err := e.store.GetTask(taskID)
+	if err != nil {
+		return fmt.Errorf("get task: %w", err)
+	}
+
+	// Mark as planning
+	e.store.UpdateTaskStatus(taskID, "planning")
+	e.store.AddEvent(taskID, "status", map[string]string{"status": "planning"})
+
+	// Create planner and decompose
+	planner := NewPlanner(e.llm, e.model, e.logger)
+	plan, err := planner.Plan(ctx, task.Goal)
+	if err != nil {
+		e.store.UpdateTaskError(taskID, fmt.Sprintf("planning failed: %v", err))
+		e.store.AddEvent(taskID, "error", map[string]string{"error": err.Error()})
+		return fmt.Errorf("plan failed: %w", err)
+	}
+
+	// Validate plan
+	if err := ValidatePlan(plan); err != nil {
+		e.store.UpdateTaskError(taskID, fmt.Sprintf("invalid plan: %v", err))
+		return fmt.Errorf("invalid plan: %w", err)
+	}
+
+	// Store plan
+	planJSON, _ := json.Marshal(plan)
+	e.store.AddEvent(taskID, "plan", json.RawMessage(planJSON))
+
+	// Mark as running
+	e.store.UpdateTaskStatus(taskID, "running")
+	e.store.AddEvent(taskID, "status", map[string]string{"status": "running"})
+
+	// Execute steps sequentially (parallel in v0.2)
+	completed := make(map[string]bool)
+	stepOutputs := make(map[string]string)
+
+	for {
+		// Find next step whose dependencies are all completed
+		var next *PlanStep
+		for i := range plan.Steps {
+			s := &plan.Steps[i]
+			if completed[s.ID] {
+				continue
+			}
+			allDepsDone := true
+			for _, dep := range s.DependsOn {
+				if !completed[dep] {
+					allDepsDone = false
+					break
+				}
+			}
+			if allDepsDone {
+				next = s
+				break
+			}
+		}
+
+		if next == nil {
+			break // all done
+		}
+
+		e.store.UpdateAgentState(next.Agent, "processing")
+		e.store.AddEvent(taskID, "step_start", map[string]string{
+			"step":        next.ID,
+			"agent":       next.Agent,
+			"description": next.Description,
+		})
+
+		// Build prompt with context from previous steps
+		prompt := fmt.Sprintf("You are %s. Task: %s", next.Agent, next.Description)
+		if len(stepOutputs) > 0 {
+			prompt += "\n\nPrevious work:\n"
+			for id, out := range stepOutputs {
+				prompt += fmt.Sprintf("\n[%s]\n%s\n", id, out)
+			}
+		}
+
+		// Call LLM
+		resp, err := e.llm.Complete(ctx, anvilllm.CompletionRequest{
+			Messages: []anvilllm.Message{
+				{Role: "user", Content: prompt},
+			},
+			Config: anvilllm.Config{
+				Model:       e.model,
+				Temperature: 0.3,
+				MaxTokens:   2048,
+			},
+		})
+		if err != nil {
+			e.store.UpdateTaskError(taskID, fmt.Sprintf("step %s failed: %v", next.ID, err))
+			e.store.UpdateAgentState(next.Agent, "error")
+			return fmt.Errorf("step %s failed: %w", next.ID, err)
+		}
+
+		// Extract response
+		output := ""
+		switch c := resp.Message.Content.(type) {
+		case string:
+			output = c
+		case []anvilllm.ContentBlock:
+			for _, b := range c {
+				if b.Type == "text" {
+					output += b.Text
+				}
+			}
+		}
+
+		stepOutputs[next.ID] = output
+		completed[next.ID] = true
+
+		e.store.AddEvent(taskID, "step_done", map[string]string{
+			"step":  next.ID,
+			"agent": next.Agent,
+			"output": output,
+		})
+		e.store.UpdateAgentState(next.Agent, "idle")
+	}
+
+	// Mark done
+	e.store.UpdateTaskStatus(taskID, "done")
+	e.store.AddEvent(taskID, "status", map[string]string{"status": "done"})
+
+	e.logger.Info("task completed", "task_id", taskID, "steps", len(plan.Steps))
+	return nil
+}

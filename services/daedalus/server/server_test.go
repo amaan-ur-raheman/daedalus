@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amaan-ur-raheman/daedalus/services/daedalus/agent"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/config"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/store"
+	"github.com/amaan-ur-raheman/daedalus/services/daedalus/tools"
 )
 
 func newTestServer(t *testing.T) *Server {
@@ -25,7 +27,9 @@ func newTestServer(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return New(cfg, st, logger)
+	noopLLM := &tools.NoopProvider{}
+	executor := agent.NewExecutor(st, noopLLM, "test", logger)
+	return New(cfg, st, executor, logger)
 }
 
 func TestHealth(t *testing.T) {

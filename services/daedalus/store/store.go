@@ -191,6 +191,17 @@ func (s *Store) ListAgents() ([]AgentRecord, error) {
 	return agents, err
 }
 
+// UpdateAgentState updates an agent's state.
+func (s *Store) UpdateAgentState(name, state string) error {
+	now := time.Now()
+	_, err := s.db.Exec(
+		`INSERT INTO agents (name, state, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(name) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`,
+		name, state, now,
+	)
+	return err
+}
+
 // --- Events ---
 
 // AddEvent inserts a streaming event.

@@ -12,9 +12,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/amaan-ur-raheman/daedalus/services/daedalus/agent"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/config"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/server"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/store"
+	"github.com/amaan-ur-raheman/daedalus/services/daedalus/tools"
 )
 
 var (
@@ -68,8 +70,13 @@ func serveCmd() *cobra.Command {
 			}
 			defer st.Close()
 
+			// Executor
+			noopLLM := &tools.NoopProvider{}
+			model := cfg.LLM.Models["planner"]
+			executor := agent.NewExecutor(st, noopLLM, model, logger)
+
 			// Server
-			srv := server.New(cfg, st, logger)
+			srv := server.New(cfg, st, executor, logger)
 
 			httpServer := &http.Server{
 				Addr:         fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),

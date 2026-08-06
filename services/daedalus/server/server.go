@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -10,25 +11,28 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/amaan-ur-raheman/daedalus/services/daedalus/agent"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/config"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/store"
 )
 
 // Server is the Daedalus HTTP server.
 type Server struct {
-	cfg    *config.Config
-	store  *store.Store
-	router *chi.Mux
-	logger *slog.Logger
+	cfg      *config.Config
+	store    *store.Store
+	executor *agent.Executor
+	router   *chi.Mux
+	logger   *slog.Logger
 }
 
 // New creates a new Daedalus server.
-func New(cfg *config.Config, st *store.Store, logger *slog.Logger) *Server {
+func New(cfg *config.Config, st *store.Store, executor *agent.Executor, logger *slog.Logger) *Server {
 	s := &Server{
-		cfg:    cfg,
-		store:  st,
-		router: chi.NewRouter(),
-		logger: logger,
+		cfg:      cfg,
+		store:    st,
+		executor: executor,
+		router:   chi.NewRouter(),
+		logger:   logger,
 	}
 	s.routes()
 	return s
@@ -105,7 +109,12 @@ func (s *Server) handleSubmitTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// TODO: dispatch to Planner agent
+	// Dispatch to executor in background
+	go func() {
+		if err := s.executor.Run(context.Background(), task.ID); err != nil {
+			s.logger.Error("task execution failed", "task_id", task.ID, "error", err)
+		}
+	}()
 
 	writeJSON(w, http.StatusAccepted, map[string]string{
 		"task_id": task.ID,
