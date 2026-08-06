@@ -35,6 +35,7 @@ func main() {
 
 	// Subcommands
 	root.AddCommand(serveCmd())
+	root.AddCommand(runCmd())
 	root.AddCommand(versionCmd())
 
 	if err := root.Execute(); err != nil {
