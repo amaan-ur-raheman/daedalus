@@ -17,8 +17,9 @@ type Config struct {
 
 // ServerConfig holds HTTP server settings.
 type ServerConfig struct {
-	Host string `yaml:"host"`
-	Port int    `yaml:"port"`
+	Host   string `yaml:"host"`
+	Port   int    `yaml:"port"`
+	APIKey string `yaml:"api_key,omitempty"`
 }
 
 // LLMConfig holds LLM provider settings.

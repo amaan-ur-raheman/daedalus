@@ -17,9 +17,14 @@ import (
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/tools"
 )
 
-func newTestServer(t *testing.T) *Server {
-	t.Helper()
+func newTestConfig() *config.Config {
 	cfg := config.DefaultConfig()
+	cfg.Server.APIKey = ""
+	return cfg
+}
+
+func newTestServerWithConfig(t *testing.T, cfg *config.Config) *Server {
+	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	path := t.TempDir() + "/test.db"
 	st, err := store.Open(path)
@@ -35,6 +40,11 @@ func newTestServer(t *testing.T) *Server {
 	noopLLM := &tools.NoopProvider{}
 	executor := agent.NewExecutor(st, noopLLM, "test", publishFn, logger)
 	return New(cfg, st, executor, eventBus, logger)
+}
+
+func newTestServer(t *testing.T) *Server {
+	t.Helper()
+	return newTestServerWithConfig(t, newTestConfig())
 }
 
 func TestHealth(t *testing.T) {

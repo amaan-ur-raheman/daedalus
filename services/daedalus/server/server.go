@@ -47,13 +47,14 @@ func (s *Server) Handler() http.Handler {
 
 // routes sets up all route groups.
 func (s *Server) routes() {
-	// Middleware
+	// Middleware stack
 	s.router.Use(middleware.RequestID)
 	s.router.Use(middleware.RealIP)
 	s.router.Use(middleware.Logger)
 	s.router.Use(middleware.Recoverer)
+	s.router.Use(AuthMiddleware(s.cfg.Server.APIKey))
 
-	// Health
+	// Health (always accessible)
 	s.router.Get("/health", s.handleHealth)
 
 	// API v1

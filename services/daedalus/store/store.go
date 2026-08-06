@@ -100,7 +100,12 @@ func (s *Store) migrate() error {
 	CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 	`
 	_, err := s.db.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// Recover stale tasks from previous crash
+	return s.RecoverStaleTasks()
 }
 
 // --- Tasks ---
@@ -160,6 +165,22 @@ func (s *Store) ListTasks(limit int) ([]Task, error) {
 	var tasks []Task
 	err := s.db.Select(&tasks, `SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?`, limit)
 	return tasks, err
+}
+
+// RecoverStaleTasks resets tasks stuck in running/planning state.
+func (s *Store) RecoverStaleTasks() error {
+	_, err := s.db.Exec(
+		`UPDATE tasks SET status = 'failed', error = 'server restarted', updated_at = ?
+		WHERE status IN ('running', 'planning')`,
+		time.Now(),
+	)
+	if err != nil {
+		return err
+	}
+
+	// Reset all agents to idle
+	_, err = s.db.Exec(`UPDATE agents SET state = 'idle', updated_at = ?`, time.Now())
+	return err
 }
 
 // --- Agents ---
