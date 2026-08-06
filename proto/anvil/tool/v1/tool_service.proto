@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package anvil.tool.v1;
+
+service ToolService {
+  rpc Execute(ExecuteRequest) returns (ExecuteResponse);
+  rpc List(ListRequest) returns (ListResponse);
+  rpc Stream(StreamRequest) returns (stream StreamResponse);
+}
+
+message ExecuteRequest {
+  string tool_name = 1;
+  bytes arguments = 2;
+  int64 timeout_ms = 3;
+}
+
+message ExecuteResponse {
+  bytes result = 1;
+  bool is_error = 2;
+}
+
+message ListRequest {}
+
+message ListResponse {
+  repeated ToolInfo tools = 1;
+}
+
+message ToolInfo {
+  string name = 1;
+  string description = 2;
+  bytes parameters_schema = 3;
+}
+
+message StreamRequest {
+  string tool_name = 1;
+  bytes arguments = 2;
+  int64 timeout_ms = 3;
+}
+
+message StreamResponse {
+  oneof event {
+    string progress = 1;
+    bytes result = 2;
+    string error = 3;
+  }
+}

@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package anvil.llm.v1;
+
+service LLMService {
+  rpc Complete(CompleteRequest) returns (CompleteResponse);
+  rpc Stream(StreamRequest) returns (stream StreamResponse);
+  rpc Embed(EmbedRequest) returns (EmbedResponse);
+}
+
+message CompleteRequest {
+  repeated Message messages = 1;
+  Config config = 2;
+}
+
+message CompleteResponse {
+  Message message = 1;
+  Usage usage = 2;
+  string finish_reason = 3;
+}
+
+message StreamRequest {
+  repeated Message messages = 1;
+  Config config = 2;
+}
+
+message StreamResponse {
+  oneof event {
+    string token = 1;
+    Usage usage = 2;
+  }
+}
+
+message EmbedRequest {
+  oneof input {
+    string text = 1;
+    Texts texts = 2;
+  }
+  string model = 3;
+}
+
+message Texts {
+  repeated string texts = 1;
+}
+
+message EmbedResponse {
+  repeated Embedding embeddings = 1;
+  Usage usage = 2;
+}
+
+message Embedding {
+  repeated float vector = 1;
+}
+
+message Message {
+  string role = 1;
+  repeated ContentBlock content = 2;
+}
+
+message ContentBlock {
+  string type = 1;
+  string text = 2;
+}
+
+message Config {
+  string model = 1;
+  float temperature = 2;
+  int32 max_tokens = 3;
+  float top_p = 4;
+  repeated string stop_sequences = 5;
+  float frequency_penalty = 6;
+  float presence_penalty = 7;
+  string system_prompt = 8;
+  string response_format = 9;
+  int64 seed = 10;
+  bool log_probs = 11;
+}
+
+message Usage {
+  int32 prompt_tokens = 1;
+  int32 completion_tokens = 2;
+  int32 total_tokens = 3;
+}
