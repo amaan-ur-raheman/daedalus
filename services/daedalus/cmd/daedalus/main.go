@@ -17,6 +17,9 @@ import (
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/server"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/store"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/tools"
+
+	"github.com/amaan-ur-raheman/anvil/llm"
+	"github.com/amaan-ur-raheman/anvil/llm/providers/litellm"
 )
 
 var (
@@ -73,16 +76,26 @@ func serveCmd() *cobra.Command {
 			// EventBus
 			eventBus := server.NewEventBus(logger)
 
+			// LLM Provider
+			var llmProvider llm.Provider
+			if cfg.LLM.ProxyURL != "" {
+				logger.Info("connecting to LiteLLM proxy", "url", cfg.LLM.ProxyURL)
+				llmProvider = litellm.New(litellm.Config{
+					ProxyURL: cfg.LLM.ProxyURL,
+					APIKey:   os.Getenv("LITELLM_API_KEY"),
+				})
+			} else {
+				logger.Warn("no LLM proxy configured, using NoopProvider")
+				llmProvider = &tools.NoopProvider{}
+			}
+
 			// Executor
 		publishFn := func(taskID, eventType string, payload interface{}) {
-				// Store in DB
 				st.AddEvent(taskID, eventType, payload)
-				// Broadcast to SSE subscribers
 				eventBus.Publish(taskID, eventType, payload)
 			}
-			noopLLM := &tools.NoopProvider{}
 			model := cfg.LLM.Models["planner"]
-			executor := agent.NewExecutor(st, noopLLM, model, publishFn, logger)
+			executor := agent.NewExecutor(st, llmProvider, model, publishFn, logger)
 
 			// Server
 			srv := server.New(cfg, st, executor, eventBus, logger)
