@@ -14,6 +14,7 @@ import (
 
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/config"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/server"
+	"github.com/amaan-ur-raheman/daedalus/services/daedalus/store"
 )
 
 var (
@@ -59,8 +60,15 @@ func serveCmd() *cobra.Command {
 				return fmt.Errorf("loading config: %w", err)
 			}
 
+			// Database
+			st, err := store.Open(cfg.Database.Path)
+			if err != nil {
+				return fmt.Errorf("opening database: %w", err)
+			}
+			defer st.Close()
+
 			// Server
-			srv := server.New(cfg, logger)
+			srv := server.New(cfg, st, logger)
 
 			httpServer := &http.Server{
 				Addr:         fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),

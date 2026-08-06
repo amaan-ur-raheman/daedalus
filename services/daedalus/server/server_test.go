@@ -12,13 +12,20 @@ import (
 	"time"
 
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/config"
+	"github.com/amaan-ur-raheman/daedalus/services/daedalus/store"
 )
 
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	return New(cfg, logger)
+	path := t.TempDir() + "/test.db"
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return New(cfg, st, logger)
 }
 
 func TestHealth(t *testing.T) {

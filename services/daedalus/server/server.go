@@ -5,24 +5,28 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/config"
+	"github.com/amaan-ur-raheman/daedalus/services/daedalus/store"
 )
 
 // Server is the Daedalus HTTP server.
 type Server struct {
 	cfg    *config.Config
+	store  *store.Store
 	router *chi.Mux
 	logger *slog.Logger
 }
 
 // New creates a new Daedalus server.
-func New(cfg *config.Config, logger *slog.Logger) *Server {
+func New(cfg *config.Config, st *store.Store, logger *slog.Logger) *Server {
 	s := &Server{
 		cfg:    cfg,
+		store:  st,
 		router: chi.NewRouter(),
 		logger: logger,
 	}
@@ -92,21 +96,32 @@ func (s *Server) handleSubmitTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// TODO: create task, dispatch to Planner agent
+	// Create task in database
+	taskID := fmt.Sprintf("task-%d", time.Now().UnixNano())
+	task, err := s.store.CreateTask(taskID, req.Goal)
+	if err != nil {
+		s.logger.Error("failed to create task", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create task"})
+		return
+	}
+
+	// TODO: dispatch to Planner agent
+
 	writeJSON(w, http.StatusAccepted, map[string]string{
-		"task_id": "pending",
-		"status":  "accepted",
-		"message": "task accepted — implementation pending",
+		"task_id": task.ID,
+		"status":  task.Status,
+		"goal":    task.Goal,
 	})
 }
 
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskID")
-	// TODO: look up task in database
-	writeJSON(w, http.StatusOK, map[string]string{
-		"task_id": taskID,
-		"status":  "not_found",
-	})
+	task, err := s.store.GetTask(taskID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "task not found"})
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
 }
 
 func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
@@ -121,27 +136,39 @@ func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 // --- Agents ---
 
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
-	agents := []map[string]string{
-		{"name": "planner", "role": "orchestrator"},
-		{"name": "architect", "role": "designer"},
-		{"name": "frontend_engineer", "role": "implementer"},
-		{"name": "backend_engineer", "role": "implementer"},
-		{"name": "database_engineer", "role": "specialist"},
-		{"name": "security_engineer", "role": "reviewer"},
-		{"name": "testing_engineer", "role": "validator"},
-		{"name": "documentation_engineer", "role": "writer"},
-		{"name": "deployment_engineer", "role": "operator"},
-		{"name": "monitoring_engineer", "role": "observer"},
+	agents, err := s.store.ListAgents()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list agents"})
+		return
+	}
+	// If no agents yet, return the default roster
+	if len(agents) == 0 {
+		defaults := []map[string]string{
+			{"name": "planner", "role": "orchestrator"},
+			{"name": "architect", "role": "designer"},
+			{"name": "frontend_engineer", "role": "implementer"},
+			{"name": "backend_engineer", "role": "implementer"},
+			{"name": "database_engineer", "role": "specialist"},
+			{"name": "security_engineer", "role": "reviewer"},
+			{"name": "testing_engineer", "role": "validator"},
+			{"name": "documentation_engineer", "role": "writer"},
+			{"name": "deployment_engineer", "role": "operator"},
+			{"name": "monitoring_engineer", "role": "observer"},
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"agents": defaults})
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"agents": agents})
 }
 
 func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "agentName")
-	writeJSON(w, http.StatusOK, map[string]string{
-		"name":  name,
-		"state": "idle",
-	})
+	a, err := s.store.GetAgent(name)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]string{"name": name, "state": "idle"})
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
 }
 
 // --- SSE Streaming ---
