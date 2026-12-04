@@ -54,6 +54,17 @@ go run ./cmd/daedalus run "Add a /health endpoint with a test"
 
 Without a proxy (`llm.proxy_url: ""` in the config), the server still starts and serves the API, but planning fails because there is no model to call.
 
+### With Docker Compose
+
+Runs Daedalus and LiteLLM together; the server's data lives in the `daedalus-data` volume.
+
+```bash
+ANTHROPIC_API_KEY=... OPENAI_API_KEY=... docker compose up --build
+curl localhost:8377/health
+```
+
+In the container, settings come from environment variables, which override the config file: `DAEDALUS_HOST`, `DAEDALUS_PORT`, `DAEDALUS_API_KEY`, `DAEDALUS_DB_PATH` and `DAEDALUS_LLM_PROXY_URL` (empty disables the proxy).
+
 ### Config
 
 Pass `--config path.yaml` (default `~/.daedalus/config.yaml`):
@@ -95,9 +106,8 @@ cd anvil && go test ./...
 
 ## Status
 
-v0.1. Working: planning, validation, ordered execution, streaming, cross-task memory, auth, rate limiting, crash recovery.
+v0.1. Working: planning, validation, ordered execution, streaming, cross-task memory, auth, rate limiting, crash recovery, Docker Compose deployment.
 
 Not done yet:
 - **Tools are not called by the executor.** Steps produce text; the tool implementations and per-agent permissions exist and are tested, but the tool-calling loop is not wired in.
 - **Steps run one at a time.** Independent steps could run in parallel.
-- **Docker.** The `Dockerfile` and `docker-compose.yml` are not working yet: the image doesn't include `anvil/`, its Go version is older than `go.mod` requires, and the config doesn't read the `DAEDALUS_*` environment variables.

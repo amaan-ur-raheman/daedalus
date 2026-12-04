@@ -1,8 +1,10 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"gopkg.in/yaml.v3"
 )
@@ -90,7 +92,7 @@ func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return cfg, nil // use defaults
+			return cfg, applyEnv(cfg) // use defaults
 		}
 		return nil, err
 	}
@@ -99,7 +101,32 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
-	return cfg, nil
+	return cfg, applyEnv(cfg)
+}
+
+// applyEnv lets environment variables override the file and defaults,
+// which is how the Docker image configures itself.
+func applyEnv(cfg *Config) error {
+	if v := os.Getenv("DAEDALUS_HOST"); v != "" {
+		cfg.Server.Host = v
+	}
+	if v := os.Getenv("DAEDALUS_PORT"); v != "" {
+		port, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("DAEDALUS_PORT: %w", err)
+		}
+		cfg.Server.Port = port
+	}
+	if v := os.Getenv("DAEDALUS_API_KEY"); v != "" {
+		cfg.Server.APIKey = v
+	}
+	if v := os.Getenv("DAEDALUS_DB_PATH"); v != "" {
+		cfg.Database.Path = v
+	}
+	if v, ok := os.LookupEnv("DAEDALUS_LLM_PROXY_URL"); ok { // empty = no proxy
+		cfg.LLM.ProxyURL = v
+	}
+	return nil
 }
 
 // Save writes the config to a YAML file.

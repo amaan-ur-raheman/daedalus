@@ -5,6 +5,7 @@ services:
       - "8377:8377"
     environment:
       - LITELLM_API_KEY=${LITELLM_API_KEY:-}
+      - DAEDALUS_LLM_PROXY_URL=http://litellm:4000
     volumes:
       - daedalus-data:/data
     depends_on:
@@ -16,6 +17,8 @@ services:
       - "4000:4000"
     environment:
       - LITELLM_API_KEY=${LITELLM_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
     volumes:
       - ./litellm_config.yaml:/app/config.yaml
     command: ["--config", "/app/config.yaml"]

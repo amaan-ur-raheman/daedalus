@@ -92,3 +92,23 @@ func TestSave_Load_RoundTrip(t *testing.T) {
 		t.Fatalf("expected 1234, got %d", loaded.Server.Port)
 	}
 }
+
+func TestLoad_EnvOverrides(t *testing.T) {
+	t.Setenv("DAEDALUS_HOST", "0.0.0.0")
+	t.Setenv("DAEDALUS_PORT", "9000")
+	t.Setenv("DAEDALUS_DB_PATH", "/data/d.db")
+	t.Setenv("DAEDALUS_LLM_PROXY_URL", "http://litellm:4000")
+
+	cfg, err := Load(filepath.Join(t.TempDir(), "missing.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Host != "0.0.0.0" || cfg.Server.Port != 9000 || cfg.Database.Path != "/data/d.db" || cfg.LLM.ProxyURL != "http://litellm:4000" {
+		t.Fatalf("env not applied: %+v %+v %+v", cfg.Server, cfg.Database, cfg.LLM.ProxyURL)
+	}
+
+	t.Setenv("DAEDALUS_PORT", "nope")
+	if _, err := Load(filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
+		t.Fatal("expected error for bad DAEDALUS_PORT")
+	}
+}

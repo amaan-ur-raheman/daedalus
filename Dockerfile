@@ -1,18 +1,17 @@
 # Build stage
-FROM golang:1.24-alpine AS builder
+FROM golang:1.26-alpine AS builder
 
-RUN apk add --no-cache git
+# mattn/go-sqlite3 needs CGO
+RUN apk add --no-cache gcc musl-dev
 
-WORKDIR /app
-
-# Copy go mod files
-COPY services/daedalus/go.mod services/daedalus/go.sum ./
+# Keep the repo layout: services/daedalus/go.mod replaces anvil with ../../anvil
+WORKDIR /src
+COPY anvil ./anvil
+COPY services/daedalus/go.mod services/daedalus/go.sum ./services/daedalus/
+WORKDIR /src/services/daedalus
 RUN go mod download
 
-# Copy source
-COPY services/daedalus/ ./
-
-# Build
+COPY services/daedalus ./
 RUN CGO_ENABLED=1 GOOS=linux go build -o /daedalus ./cmd/daedalus/
 
 # Runtime stage
@@ -20,18 +19,12 @@ FROM alpine:3.19
 
 RUN apk add --no-cache ca-certificates sqlite
 
-WORKDIR /app
-
-# Copy binary
 COPY --from=builder /daedalus /usr/local/bin/daedalus
-
-# Create data directory
 RUN mkdir -p /data
 
-# Expose ports
 EXPOSE 8377
 
-# Default config
+# Read by config.applyEnv
 ENV DAEDALUS_DB_PATH=/data/daedalus.db
 ENV DAEDALUS_HOST=0.0.0.0
 ENV DAEDALUS_PORT=8377
