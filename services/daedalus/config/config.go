@@ -62,6 +62,7 @@ func DefaultConfig() *Config {
 				"coder":      "gpt-4o",
 				"tester":     "gpt-4o",
 				"reviewer":   "claude-sonnet-4-20250514",
+				"embedding":  "text-embedding-3-small", // memory search; empty = offline hashed vectors
 			},
 		},
 		Database: DatabaseConfig{

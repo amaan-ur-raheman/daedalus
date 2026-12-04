@@ -9,8 +9,12 @@ import (
 
 	anvilllm "github.com/amaan-ur-raheman/anvil/llm"
 
+	"github.com/amaan-ur-raheman/daedalus/services/daedalus/memory"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/store"
 )
+
+// recallLimit is how many past memories are added to each step's prompt.
+const recallLimit = 3
 
 // EventPublisher is called by the executor to publish events.
 type EventPublisher func(taskID, eventType string, payload interface{})
@@ -24,6 +28,37 @@ type Executor struct {
 	logger   *slog.Logger
 	cancel   map[string]context.CancelFunc
 	mu       sync.RWMutex
+	memory   *memory.Store // optional; nil disables recall and remember
+}
+
+// WithMemory lets steps recall relevant results from earlier tasks and stores
+// each step's output for future tasks.
+func (e *Executor) WithMemory(m *memory.Store) *Executor {
+	e.memory = m
+	return e
+}
+
+// recall returns up to recallLimit memories relevant to query from other tasks.
+func (e *Executor) recall(taskID, query string) []memory.Entry {
+	if e.memory == nil {
+		return nil
+	}
+	// Over-fetch: this task's own steps are already in the prompt as "Previous work".
+	hits, err := e.memory.Search(query, recallLimit*4)
+	if err != nil {
+		e.logger.Warn("memory recall failed", "task_id", taskID, "error", err)
+		return nil
+	}
+	var out []memory.Entry
+	for _, h := range hits {
+		if h.TaskID.Valid && h.TaskID.String == taskID {
+			continue
+		}
+		if out = append(out, h); len(out) == recallLimit {
+			break
+		}
+	}
+	return out
 }
 
 // NewExecutor creates an Executor.
@@ -131,6 +166,13 @@ func (e *Executor) Run(ctx context.Context, taskID string) error {
 				prompt += fmt.Sprintf("\n[%s]\n%s\n", id, out)
 			}
 		}
+		if mems := e.recall(taskID, next.Description); len(mems) > 0 {
+			prompt += "\n\nRelevant memory from earlier tasks:\n"
+			for _, m := range mems {
+				prompt += fmt.Sprintf("\n[%s] %s\n", m.Key, m.Value)
+			}
+			e.publish(taskID, "memory_recall", map[string]int{"count": len(mems)})
+		}
 
 		// Call LLM
 		resp, err := e.llm.Complete(ctx, anvilllm.CompletionRequest{
@@ -164,6 +206,12 @@ func (e *Executor) Run(ctx context.Context, taskID string) error {
 
 		stepOutputs[next.ID] = output
 		completed[next.ID] = true
+		if e.memory != nil {
+			// A memory write failure should not fail the task.
+			if _, err := e.memory.Add("session", next.Description, output, &taskID); err != nil {
+				e.logger.Warn("memory remember failed", "task_id", taskID, "error", err)
+			}
+		}
 
 		e.publish(taskID, "step_done", map[string]string{
 			"step":  next.ID,

@@ -14,6 +14,7 @@ import (
 
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/agent"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/config"
+	"github.com/amaan-ur-raheman/daedalus/services/daedalus/memory"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/server"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/store"
 	"github.com/amaan-ur-raheman/daedalus/services/daedalus/tools"
@@ -95,7 +96,13 @@ func serveCmd() *cobra.Command {
 				eventBus.Publish(taskID, eventType, payload)
 			}
 			model := cfg.LLM.Models["planner"]
-			executor := agent.NewExecutor(st, llmProvider, model, publishFn, logger)
+			// Memory: semantic embeddings through the proxy when configured, else offline hashed vectors.
+			mem := memory.Open(st.DB())
+			if embedModel := cfg.LLM.Models["embedding"]; cfg.LLM.ProxyURL != "" && embedModel != "" {
+				mem.WithEmbedder(memory.LLMEmbedder{Provider: llmProvider, Model: embedModel})
+				logger.Info("memory using embedding model", "model", embedModel)
+			}
+			executor := agent.NewExecutor(st, llmProvider, model, publishFn, logger).WithMemory(mem)
 
 			// Server
 			srv := server.New(cfg, st, executor, eventBus, logger)

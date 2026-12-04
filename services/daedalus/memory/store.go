@@ -1,8 +1,10 @@
 package memory
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"sort"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -21,13 +23,21 @@ type Entry struct {
 
 // Store manages memory entries in SQLite.
 type Store struct {
-	db *sqlx.DB
+	db    *sqlx.DB
+	embed Embedder
 }
 
-// Open opens the memory store.
+// Open opens the memory store with the offline hashed embedder.
 func Open(db *sqlx.DB) *Store {
-	s := &Store{db: db}
+	s := &Store{db: db, embed: HashEmbedder{}}
 	s.migrate()
+	return s
+}
+
+// WithEmbedder swaps in a different embedder (e.g. LLMEmbedder for semantic search).
+// Entries embedded by a different model have a different vector length and are skipped.
+func (s *Store) WithEmbedder(e Embedder) *Store {
+	s.embed = e
 	return s
 }
 
@@ -57,8 +67,11 @@ func (s *Store) Add(entryType, key, value string, taskID *string) (*Entry, error
 		tid = sql.NullString{String: *taskID, Valid: true}
 	}
 
-	// Compute embedding
-	embedding := ComputeEmbedding(value)
+	// shortcut: no caller passes a ctx yet; thread one through Add/Search if embeds need cancelling.
+	embedding, err := s.embed.Embed(context.Background(), value)
+	if err != nil {
+		return nil, err
+	}
 
 	embJSON, _ := json.Marshal(embedding)
 
@@ -82,108 +95,58 @@ func (s *Store) Add(entryType, key, value string, taskID *string) (*Entry, error
 	}, nil
 }
 
-// Search finds memory entries by cosine similarity.
+// Search finds the most similar of the latest 500 memory entries.
 func (s *Store) Search(query string, limit int) ([]Entry, error) {
-	if limit <= 0 {
-		limit = 10
-	}
-
-	queryEmb := ComputeEmbedding(query)
-
 	var entries []Entry
-	err := s.db.Select(&entries, `SELECT * FROM memory ORDER BY created_at DESC LIMIT 500`)
-	if err != nil {
+	if err := s.db.Select(&entries, `SELECT * FROM memory ORDER BY created_at DESC LIMIT 500`); err != nil {
 		return nil, err
 	}
-
-	// Score by cosine similarity
-	type scored struct {
-		entry Entry
-		score float64
-	}
-	var scored_entries []scored
-
-	for _, e := range entries {
-		if len(e.Embedding) == 0 {
-			continue
-		}
-		var emb []float64
-		json.Unmarshal(e.Embedding, &emb)
-		score := CosineSimilarity(queryEmb, emb)
-		scored_entries = append(scored_entries, scored{entry: e, score: score})
-	}
-
-	// Sort by score descending (simple bubble sort for small N)
-	for i := 0; i < len(scored_entries); i++ {
-		for j := i + 1; j < len(scored_entries); j++ {
-			if scored_entries[j].score > scored_entries[i].score {
-				scored_entries[i], scored_entries[j] = scored_entries[j], scored_entries[i]
-			}
-		}
-	}
-
-	// Return top N
-	if limit > len(scored_entries) {
-		limit = len(scored_entries)
-	}
-	result := make([]Entry, limit)
-	for i := 0; i < limit; i++ {
-		result[i] = scored_entries[i].entry
-	}
-	return result, nil
+	return s.rank(entries, query, limit)
 }
 
 // SearchByType finds memory entries of a specific type.
 func (s *Store) SearchByType(entryType, query string, limit int) ([]Entry, error) {
+	var entries []Entry
+	if err := s.db.Select(&entries, `SELECT * FROM memory WHERE type = ? ORDER BY created_at DESC`, entryType); err != nil {
+		return nil, err
+	}
+	if query == "" {
+		if limit <= 0 {
+			limit = 10
+		}
+		return entries[:min(limit, len(entries))], nil
+	}
+	return s.rank(entries, query, limit)
+}
+
+// rank returns the top entries by cosine similarity to query. Entries embedded
+// by a different model (different vector length) are skipped.
+func (s *Store) rank(entries []Entry, query string, limit int) ([]Entry, error) {
 	if limit <= 0 {
 		limit = 10
 	}
-
-	var entries []Entry
-	err := s.db.Select(&entries, `SELECT * FROM memory WHERE type = ? ORDER BY created_at DESC`, entryType)
+	queryEmb, err := s.embed.Embed(context.Background(), query)
 	if err != nil {
 		return nil, err
 	}
 
-	if query == "" {
-		if limit > len(entries) {
-			limit = len(entries)
-		}
-		return entries[:limit], nil
-	}
-
-	// Score by cosine similarity
-	queryEmb := ComputeEmbedding(query)
 	type scored struct {
 		entry Entry
 		score float64
 	}
-	var scored_entries []scored
-
+	ranked := make([]scored, 0, len(entries))
 	for _, e := range entries {
-		if len(e.Embedding) == 0 {
+		var emb []float64
+		if json.Unmarshal(e.Embedding, &emb) != nil || len(emb) != len(queryEmb) {
 			continue
 		}
-		var emb []float64
-		json.Unmarshal(e.Embedding, &emb)
-		score := CosineSimilarity(queryEmb, emb)
-		scored_entries = append(scored_entries, scored{entry: e, score: score})
+		ranked = append(ranked, scored{e, CosineSimilarity(queryEmb, emb)})
 	}
+	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].score > ranked[j].score })
 
-	for i := 0; i < len(scored_entries); i++ {
-		for j := i + 1; j < len(scored_entries); j++ {
-			if scored_entries[j].score > scored_entries[i].score {
-				scored_entries[i], scored_entries[j] = scored_entries[j], scored_entries[i]
-			}
-		}
-	}
-
-	if limit > len(scored_entries) {
-		limit = len(scored_entries)
-	}
-	result := make([]Entry, limit)
-	for i := 0; i < limit; i++ {
-		result[i] = scored_entries[i].entry
+	result := make([]Entry, min(limit, len(ranked)))
+	for i := range result {
+		result[i] = ranked[i].entry
 	}
 	return result, nil
 }
