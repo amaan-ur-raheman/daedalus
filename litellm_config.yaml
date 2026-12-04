@@ -1,5 +1,5 @@
 model_list:
-  - model_name: claude-sonnet
+  - model_name: claude-sonnet-4-20250514 # must match the model IDs in Daedalus config
     litellm_params:
       model: claude-sonnet-4-20250514
       api_key: os.environ/ANTHROPIC_API_KEY
